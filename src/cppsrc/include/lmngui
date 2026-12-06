@@ -5,14 +5,20 @@
 func lgui_getfps() {
 	return __builtin_getfps()
 };
-func lgui_rendertexturepl(w,h) {
-	return __builtin_strendertexture(w,h)
+func lgui_createtexture(w,h) {
+	return __builtin_createrendertexture(w,h)
+};
+func lgui_rendertexture(id) {
+	__builtinstrendertexture(id)
+};
+func lgui_settertexture(getx,gety,id) {
+	__builtin_drawtextureid(getx,gety,id)
 };
 func lgui_savetexture(name,id) {
 	__builtin_savetexture(name,id)	
 };
-func lgui_endtexturepl() {
-	__builtinendrendertexture()
+func lgui_endtexturepl(mode) {
+	__builtinendrendertexture(mode)
 };
 func lgui_getchar_pressed() {
 	return __builtin_getcharpressed()

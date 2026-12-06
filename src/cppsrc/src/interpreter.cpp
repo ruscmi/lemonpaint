@@ -26,17 +26,37 @@
 using namespace std;
 static int calldepth = 0;
 const int maxdepth = 250;
-void interpreter::execute_error(const string& msg,Node* node) {
-    cerr<<"\033[1;31m[Interpreter error]: "<<msg<<"\033[0m"<<endl;
-    if(node && !node->VAL.empty()) {
-        cerr<<" "<<node->line<<" |\n   |"<<"'"<<node->VAL<<"'"<<endl;
-        cerr<<"\033[1;34m     ^--------"<<"this in col:\033[0m"<<"["<<node->col<<"]"<<endl;
-    }else {
-        cerr<<node->line<<"|\n  | "<<"'"<<"  "<<"'"<<endl;
-        cerr<<"\033[1;34m   ^---unexpected end of input in col:\033[0m"<<"["<<node->col<<"]"<<endl;
-    }
+static int arraydepth = 0;
+const int maxarrdepth = 250;
+string interpreter::execute_error(const string& msg,Node* node) {
+	if(mode == false) {
+	    cerr<<"\033[1;31m[Interpreter error]: "<<msg<<"\033[0m"<<endl;
+	    if(node && !node->VAL.empty()) {
+	        cerr<<" "<<node->line<<" |\n   |"<<"'"<<node->VAL<<"'"<<endl;
+	        cerr<<"\033[1;34m     ^--------"<<"this in col:\033[0m"<<"["<<node->col<<"]"<<endl;
+	    }else {
+	        cerr<<node->line<<"|\n  | "<<"'"<<"  "<<"'"<<endl;
+	        cerr<<"\033[1;34m   ^---unexpected end of input in col:\033[0m"<<"["<<node->col<<"]"<<endl;
+	    }
+	}else {
+		code_error += "\033[1;31m[Interpreter error]: " + msg + "\033[0m" + "\n";
+		if(node && !node->VAL.empty()) {
+			code_error += (string)" " + to_string(node->line) + (string)" |\n   | '" + node->VAL + (string)"'" + "\n";
+			code_error += (string)"\033[1;34m     ^--------" + (string)"this in col:\033[0m" + (string)"[" + to_string(node->col) + (string)"]" + "\n";			
+		}else {
+			code_error += to_string(node->line) + (string)"|\n  | " + (string)"\n";
+			code_error += (string)"\033[1;34m   ^---unexpected end of input in col:\033[0m" + (string)"[" + to_string(node->col) + (string)"]" + "\n";
+		}
+		return code_error;
+	}
+	return "";
 }
 Value interpreter::evaluate(Node* node) {
+	stackover_killer killer;
+	if(CALLS >= MAXCALLS) {
+		execute_error("stack overflow,bro",node);
+		return ErrorValue{};
+	}
 	if(!node) { return AcceptValue{}; }
 	if(node->KEY == ST_NUMBER) {
 		try {
@@ -58,6 +78,9 @@ Value interpreter::evaluate(Node* node) {
 			execute_error("invalid number format",node);
 			return ErrorValue{};
 		}
+	}
+	else if(node->KEY == ST_NULL) {
+		return NullValue{};
 	}
 	else if(node->KEY == ST_PREF_INCREMENT) {
 		string var_name = node->right_index->VAL;
@@ -122,6 +145,8 @@ Value interpreter::evaluate(Node* node) {
 	}
 	else if(node->KEY == ST_LMNLANG) {
 		Value val = evaluate(node->right_index.get());
+		Value lmnmode = node->lemonen_mode;
+		if(holds_alternative<ErrorValue>(lmnmode)) return lmnmode; 
 		if(holds_alternative<ErrorValue>(val)) return val;
 		if(!holds_alternative<string>(val)) {
 			execute_error("need a stringer value: lemonen(\"cmd to expression\")",node);
@@ -133,12 +158,39 @@ Value interpreter::evaluate(Node* node) {
 		LEX lexer;
 		vector<Token> tokenize = lexer.tokenize(code);
 		parser.setTokens(tokenize);
-		unique_ptr<Node>tree = parser.parse_program();
-		if(tree != nullptr) {
-			Value res = inter.evaluate(tree.get());
-			if(!holds_alternative<AcceptValue>(res)) {
-				print_array(res);
-				cout<<endl;
+		string getmode = get<string>(lmnmode);
+		if(getmode == "safe") {
+			parser.mode = true;
+			inter.mode = true;
+			unique_ptr<Node>tree = parser.parse_program();
+			if(parser.code_error != "") {
+				inter.mode = false;
+				return string(parser.code_error);
+			}
+			if(tree != nullptr) {
+				Value res = inter.evaluate(tree.get());
+				if(code_error != "") {
+					string code_err = code_error;
+					inter.mode = false;
+					code_error = "";
+					return string(code_err);
+				}
+				if(!holds_alternative<AcceptValue>(res)) {
+					return res;
+				}
+			}else {
+				return AcceptValue{};
+			}
+			inter.mode = false;
+		}else {
+			unique_ptr<Node>tree = parser.parse_program();
+			if(tree != nullptr) {
+				Value res = inter.evaluate(tree.get());
+				if(!holds_alternative<AcceptValue>(res)) {
+					return res;
+				}
+			}else {
+				return AcceptValue{};
 			}
 		}
 		return AcceptValue{};
@@ -146,6 +198,7 @@ Value interpreter::evaluate(Node* node) {
 	else if(node->KEY == ST_TOSTR) {
 		Value val = evaluate(node->right_index.get());
 		if(holds_alternative<ErrorValue>(val)) return val;
+		if(holds_alternative<NullValue>(val)) return val;
 		return to_string_val(val);
 	}
 	else if(node->KEY == ST_ISSTR) {
@@ -196,6 +249,10 @@ Value interpreter::evaluate(Node* node) {
 		if(holds_alternative<ErrorValue>(left)) {
 			return left;
 		}
+		if(holds_alternative<NullValue>(left)) {
+			execute_error("null value dont have lmpty method",node);
+			return ErrorValue{};
+		}
 		if(holds_alternative<bool>(left)) {
 			execute_error("boolean value dont have lmpty method",node);
 			return ErrorValue{};
@@ -214,7 +271,7 @@ Value interpreter::evaluate(Node* node) {
 				execute_error("dont find array lmpty returned ErrorValue",node);
 				return ErrorValue{};
 			}
-			return Value(arr->elements.empty() ? "yes" : "no" );
+			return Value(arr->elements.empty());
 		}
 		if(holds_alternative<shared_ptr<DictValue>>(left)) {
 			auto dict = get<shared_ptr<DictValue>>(left);
@@ -222,7 +279,7 @@ Value interpreter::evaluate(Node* node) {
 				execute_error("dont find dictionary lmpty returned ErrorValue",node);
 				return ErrorValue{};
 			}
-			return Value(dict->dict_val.empty() ? "yes" : "no" );
+			return Value(dict->dict_val.empty());
 		}
 		return AcceptValue{};
 	}
@@ -256,6 +313,7 @@ Value interpreter::evaluate(Node* node) {
     	    if(holds_alternative<ErrorValue>(body_res)) { return body_res; }
     	    Value step = evaluate(node->children[2].get());
     	    if(holds_alternative<ErrorValue>(step)) { return step; }
+    	    if(holds_alternative<NullValue>(step)) return false;
 	    }
 	    return AcceptValue{};
 	}
@@ -266,6 +324,7 @@ Value interpreter::evaluate(Node* node) {
 	        if(holds_alternative<Breaker>(val)) { return val; }
 	        if(holds_alternative<Continuer>(val)) { return val; }
 	        if(holds_alternative<shared_ptr<ReturnFunc>>(val)) { return val; }
+	        if(holds_alternative<NullValue>(val)) { return val; }
 	    }
 	    return AcceptValue{};
 	}
@@ -492,6 +551,9 @@ Value interpreter::evaluate(Node* node) {
 	    if(holds_alternative<shared_ptr<DictValue>>(right)) {
 	    	return string("DICT");
 	    }
+	    if(holds_alternative<NullValue>(right)) {
+	    	return string("NULL");
+	    }
 	    return AcceptValue{};
 	}
 	else if(node->KEY == ST_BREAK) {
@@ -505,6 +567,7 @@ Value interpreter::evaluate(Node* node) {
 	    while(true) {
 	        Value val = evaluate(node->left_index.get());
 	        if(holds_alternative<ErrorValue>(val)) { return val; }
+	        if(holds_alternative<NullValue>(val)) return false;
 	        if(holds_alternative<bool>(val)) {
 	            if(!get<bool>(val)) {
 	                break;
@@ -541,6 +604,9 @@ Value interpreter::evaluate(Node* node) {
         if(holds_alternative<bool>(right)) {
             var = get<bool>(right);
         }
+        else if(holds_alternative<NullValue>(right)) {
+        	return true;
+        }
         else if(holds_alternative<double>(right)) {
             var = (get<double>(right) != 0.0);
         }
@@ -557,12 +623,19 @@ Value interpreter::evaluate(Node* node) {
         return !var;
 	}
 	else if(node->KEY == ST_ARRAY) {
+		++arraydepth;
+		if(arraydepth >= maxarrdepth) {
+			execute_error("maximum limit of recursion arrays < arrays recursion",node);
+			--arraydepth;
+			return ErrorValue{};
+		}
         auto arr = make_shared<ArrayValue>();
         for(const auto& element : node->children) {
             Value val = (evaluate(element.get()));
-            if(holds_alternative<ErrorValue>(val)) {return val;}
+            if(holds_alternative<ErrorValue>(val)) { --arraydepth; return val;}
             arr->elements.push_back(move(val));
         }
+        --arraydepth;
         return arr;
     }
     else if(node->KEY == ST_DICTIONARY) {
@@ -696,39 +769,41 @@ Value interpreter::evaluate(Node* node) {
 	}
 	else if(node->KEY == ST_BOOLEA_OPERATOR) { 
         Value left_val = evaluate(node->left_index.get());
+        Value right_val = evaluate(node->right_index.get());
+        if(holds_alternative<ErrorValue>(right_val)) {return right_val; }
         if(holds_alternative<ErrorValue>(left_val)) {return left_val;}
-        if(!holds_alternative<double>(left_val)) {
-        	execute_error("left value != double",node);
+        bool getter;
+        if(holds_alternative<double>(left_val)) getter = (bool)(get<double>(left_val) != 0.0);
+        else if(holds_alternative<bool>(left_val)) getter = get<bool>(left_val);
+        else if(holds_alternative<NullValue>(left_val)) getter = false;
+        else {
+        	execute_error("unknown data-type on left arg",node);
         	return ErrorValue{};
         }
-        double num = get<double>(left_val);
-        bool l_bool = (num!=0.0);
-        if(node->VAL =="&&") {
-            if(!l_bool) {return 0.0;}
-            Value right_val = evaluate(node->right_index.get());
-            if(holds_alternative<ErrorValue>(right_val)) {return right_val; }
-            if(holds_alternative<double>(right_val)) {
-	            double num1 = get<double>(right_val);
-	            bool r_bool = (num1 != 0.0);
-                return r_bool ? 1.0 : 0.0;
-            }else {
-            	execute_error("right_val != double",node);
-            	return ErrorValue{};
-            }
+        bool getter_r;
+        if(holds_alternative<bool>(right_val)) getter_r = get<bool>(right_val);
+        else if(holds_alternative<double>(right_val)) getter_r = (bool)(get<double>(right_val) != 0);
+        else if(holds_alternative<NullValue>(right_val)) getter_r = false;
+        else {
+        	execute_error("unknown data-type on right arg",node);
+        	return ErrorValue{};
         }
-        else if(node->VAL =="||") {
-            if(l_bool) { return 1.0; }
-            Value right_val = evaluate(node->right_index.get()); 
-            if(holds_alternative<ErrorValue>(right_val)) {return right_val; }
-            if(holds_alternative<double>(right_val)) { 
-	            double num1 = get<double>(right_val);
-	            bool r_bool = (num1 != 0.0);
-                return r_bool ? 1.0 : 0.0;
-            }else {
-            	execute_error("right_val != double",node);
-            	return ErrorValue{};
-            }
+        if(node->VAL == "&&") {
+        	if(!getter) return false;
+        	else {
+        		if(!getter_r) return false;
+        		else return true;
+        	}
         }
+        else if(node->VAL == "||") {
+        	if(getter || getter_r) return true;
+        	else return false;
+        }
+        else {
+        	execute_error("unknown boolea operator in conditions",node);
+        	return ErrorValue{};
+        }
+        return AcceptValue{};
 	}
 	else if(node->KEY == ST_LOGIC_OPERATOR) {
         Value left_val = evaluate(node->left_index.get());
@@ -743,6 +818,14 @@ Value interpreter::evaluate(Node* node) {
      	    else if(log_op == "==") { return (left == right) ? 1.0 : 0.0; }
      	    execute_error("unknown logic operator",node);
      	    return ErrorValue {"E: unknown logic operator"};   
+     	}
+     	if(holds_alternative<NullValue>(left_val) && holds_alternative<NullValue>(right_val)) {
+     		string log_op = node->VAL;
+     		if(log_op == "==") { 
+     			return (double)true; 
+     		}else {
+     			return (double)false;
+     		} 
      	}
      	if(holds_alternative<bool>(left_val) && holds_alternative<bool>(right_val)) {
      	    bool left = get<bool>(left_val);
@@ -1145,6 +1228,9 @@ Value interpreter::evaluate(Node* node) {
         if(holds_alternative<double>(cond_val)) {
             is_condition = (get<double>(cond_val) != 0.0 );
         }
+        else if(holds_alternative<NullValue>(cond_val)) {
+        	is_condition = false;
+        }
         else if(holds_alternative<bool>(cond_val)) {
             is_condition = get<bool>(cond_val);
         }
@@ -1217,7 +1303,6 @@ Value interpreter::evaluate(Node* node) {
         return input; 
     }
 	else if(node->KEY == ST_PRINT) {
-		
 	    for(size_t i = 0 ; i < node->children.size(); ++i) {
     	    Value val = evaluate(node->children[i].get());
             if(holds_alternative<ErrorValue>(val)) { return val ; }
@@ -1233,6 +1318,10 @@ Value interpreter::evaluate(Node* node) {
 	return ErrorValue{"C.E: evaluate() return critical error"};
 }
 string interpreter::to_string_val(const Value& right) {
+	stackover_killer killerv2;
+	if(CALLS >= MAXCALLS) {
+		return "STACK OVERFLOW BRO";
+	}
 	if(holds_alternative<string>(right)) {
 		string getter = get<string>(right);
 		return getter;

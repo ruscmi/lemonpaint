@@ -132,21 +132,16 @@ optional<Value>builtin_lmngui(const string& name,const vector<Value>& ev_args,No
 		}
 		return AcceptValue{};
 	}
-	if(name == "__builtin_strendertexture" && is_initw == true) {
+	if(name == "__builtin_createrendertexture" && is_initw == true) {
         if(ev_args.size() == 2) {
             if(holds_alternative<double>(ev_args[0]) && holds_alternative<double>(ev_args[1])) {
                 int getterw = static_cast<int>(get<double>(ev_args[0]));
                 int getterh = static_cast<int>(get<double>(ev_args[1]));
-                if(!isrend_init) { 
-                	RenderTexture2D newtext = LoadRenderTexture(getterw,getterh);
-                	actextures.push_back(newtext);
-                	actexture = newtext;
-                    BeginTextureMode(actexture);
-                    ClearBackground(BLANK);
-                    EndTextureMode();
-                    isrend_init = true;
-                }
-                BeginTextureMode(actexture);
+            	RenderTexture2D newtext = LoadRenderTexture(getterw,getterh);
+                BeginTextureMode(newtext);
+                ClearBackground(BLANK);
+                EndTextureMode();
+                actextures.push_back(newtext);
                 int texture_id = static_cast<int>(actextures.size() - 1);
                 return (double)texture_id;
             }else {
@@ -159,12 +154,40 @@ optional<Value>builtin_lmngui(const string& name,const vector<Value>& ev_args,No
         }
         return AcceptValue{};
     } 
+    if(name == "__builtinstrendertexture" && is_initw == true) {
+		if(ev_args.size() == 1) {
+			if(holds_alternative<double>(ev_args[0])) {
+				int id = static_cast<int>(get<double>(ev_args[0]));
+				if(id >= 0 && id < static_cast<int>(actextures.size())) {
+					actexture = actextures[id];
+					BeginTextureMode(actexture);
+				}
+			}
+		}
+    	return AcceptValue{};
+    }
     if(name == "__builtinendrendertexture" && is_initw == true) {
-    	if(ev_args.size() == 0) {
-    		EndTextureMode();
-    		DrawTextureRec(actexture.texture,
-    		(Rectangle){0.0f,0.0f,(float)actexture.texture.width,(float)-actexture.texture.height},
-    		(Vector2){0.0f,0.0f},WHITE);
+    	EndTextureMode();
+    	if(ev_args.size() == 1 && holds_alternative<bool>(ev_args[0])) {
+    		bool getterb = get<bool>(ev_args[0]);
+    		if(getterb) {
+	    		DrawTextureRec(actexture.texture,
+	    		(Rectangle){0.0f,0.0f,(float)actexture.texture.width,(float)-actexture.texture.height},
+	    		(Vector2){0.0f,0.0f},WHITE);
+	    	}
+    	}
+    	return AcceptValue{};
+    }
+    if(name == "__builtin_drawtextureid" && is_initw == true) {
+    	if(ev_args.size() == 3 && holds_alternative<double>(ev_args[0]) 
+    	&& holds_alternative<double>(ev_args[1]) && holds_alternative<double>(ev_args[2])) {
+    		float getx = static_cast<float>(get<double>(ev_args[0]));
+    		float gety = static_cast<float>(get<double>(ev_args[1]));
+    		int getid = static_cast<int>(get<double>(ev_args[2]));
+    		if(getid >= 0 && getid < static_cast<int>(actextures.size())) {
+    			Texture2D tex = actextures[getid].texture;
+    			DrawTextureRec(tex,Rectangle{0.0f,0.0f,float(tex.width),float(-tex.height)},Vector2{getx,gety},WHITE);
+    		}
     	}
     	return AcceptValue{};
     }
